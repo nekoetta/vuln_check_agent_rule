@@ -1,0 +1,19 @@
+[package]
+name = "sec-diff-review"
+version = "0.1.0"
+edition = "2024"
+description = "Deterministic preprocessing, mechanical verification, and reporting CLI for release diff security reviews."
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+clap = { version = "4", features = ["derive"] }
+encoding_rs = "0.8"
+globset = "0.4"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
