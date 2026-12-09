@@ -1,0 +1,11 @@
+{
+  "name": "security-diff-review",
+  "displayName": "Release Diff Security Review",
+  "version": "0.1.0",
+  "description": "Deterministic two-stage static security review for Git release diffs, combining a single-binary Rust CLI for mechanical checks with isolated reviewer and verifier agents.",
+  "suggestedPrompts": [
+    "Review the security diff between main and release using sec-review.toml",
+    "Estimate the batch count and cost for a release security diff review",
+    "Resume an interrupted security diff review from an existing work directory"
+  ]
+}
