@@ -1,5 +1,6 @@
 # Rust build artifacts
 /tools/sec-diff-review/target/
+/tools/sec-exec-verify/target/
 
 # Local security review work directories (never commit source copies or reports)
 work/
