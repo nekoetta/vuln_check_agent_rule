@@ -1,0 +1,56 @@
+# Configuration template for sec-diff-review (Rust pilot stack)
+
+[repository]
+name = "example-rust-service"
+enabled = true
+stack = "rust"
+default_base_ref = "origin/main"
+encoding = "utf-8"
+
+[scope]
+# File extensions included in the security diff review
+include_extensions = [".rs", ".toml"]
+# Unchanged directories exported as read-only context for call-chain lookups
+context_dirs = ["src", "crates"]
+
+[[scope.exclude]]
+glob = "target/**"
+reason = "Build artifacts are not source code"
+
+[[scope.exclude]]
+glob = "**/tests/**"
+reason = "Unit/integration test fixtures are excluded from production release diff"
+
+[[scope.exclude]]
+glob = "**/benches/**"
+reason = "Benchmark harnesses are not deployed to production"
+
+[[scope.exclude]]
+glob = "Cargo.lock"
+reason = "Lockfile diffs are audited separately via cargo-audit / dependency scanners"
+
+[batching]
+# Deterministic size-based batching limits (not grouped by filename)
+max_diff_bytes = 24000
+max_files_per_batch = 12
+
+[execution]
+max_parallel_reviewers = 4
+max_parallel_verifiers = 4
+# Model tier passed to invoke_subagent: "inherit", "pro", "flash", "flash_lite"
+model_tier = "inherit"
+# Shown to the user in the pre-execution approval gate
+data_egress_scope = "Diff hunks, normalized release-version files in scope, and read-only context snippets under src/ and crates/ are sent to the configured Antigravity model."
+
+[standards]
+# Reference versions recorded in manifest.json and final reports for auditability
+owasp_top10_version = "2021"
+cwe_version = "4.16"
+asvs_version = "4.0.3"
+severity_scale = "cvss-v3.1-3tier"
+
+# Optional organization-specific suppression rules (must include explicit reason)
+[[suppression_rules]]
+id = "SUP-001"
+description = "Panic/unwrap in CLI startup argument or static regex compilation"
+reason = "Controlled startup failure on static developer-owned input has no attacker-controlled trigger"

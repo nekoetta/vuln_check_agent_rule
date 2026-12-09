@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vuln-check.local/schemas/manifest.schema.json",
+  "title": "Security Diff Review Manifest",
+  "description": "Deterministic run metadata, fixed revisions, file classifications, batches, and cost estimate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "created_at",
+    "repository",
+    "revisions",
+    "standards",
+    "execution",
+    "files",
+    "batches",
+    "estimate"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "stack", "root_path"],
+      "properties": {
+        "name": { "type": "string" },
+        "stack": { "type": "string" },
+        "root_path": { "type": "string" }
+      }
+    },
+    "revisions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_ref", "base_sha", "release_ref", "release_sha"],
+      "properties": {
+        "base_ref": { "type": "string" },
+        "base_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "release_ref": { "type": "string" },
+        "release_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+      }
+    },
+    "standards": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owasp_top10_version", "cwe_version", "asvs_version", "severity_scale"],
+      "properties": {
+        "owasp_top10_version": { "type": "string" },
+        "cwe_version": { "type": "string" },
+        "asvs_version": { "type": "string" },
+        "severity_scale": { "type": "string" }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_parallel_reviewers", "max_parallel_verifiers", "model_tier", "data_egress_scope"],
+      "properties": {
+        "max_parallel_reviewers": { "type": "integer", "minimum": 1 },
+        "max_parallel_verifiers": { "type": "integer", "minimum": 1 },
+        "model_tier": { "type": "string" },
+        "data_egress_scope": { "type": "string" }
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_files", "excluded_files", "unreadable_files"],
+      "properties": {
+        "target_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "change_type", "diff_bytes", "added_lines", "deleted_lines"],
+            "properties": {
+              "path": { "type": "string" },
+              "change_type": { "type": "string", "enum": ["added", "modified", "deleted", "renamed"] },
+              "diff_bytes": { "type": "integer", "minimum": 0 },
+              "added_lines": { "type": "integer", "minimum": 0 },
+              "deleted_lines": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "excluded_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "reason"],
+            "properties": {
+              "path": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        },
+        "unreadable_files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "error"],
+            "properties": {
+              "path": { "type": "string" },
+              "error": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "batches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["batch_id", "files", "total_diff_bytes", "batch_file"],
+        "properties": {
+          "batch_id": { "type": "string", "pattern": "^batch-[0-9]{3}$" },
+          "files": { "type": "array", "items": { "type": "string" } },
+          "total_diff_bytes": { "type": "integer", "minimum": 0 },
+          "batch_file": { "type": "string" }
+        }
+      }
+    },
+    "estimate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_file_count",
+        "excluded_file_count",
+        "unreadable_file_count",
+        "total_diff_lines",
+        "total_diff_bytes",
+        "batch_count",
+        "estimated_stage1_agents",
+        "estimated_stage2_agents_max"
+      ],
+      "properties": {
+        "target_file_count": { "type": "integer", "minimum": 0 },
+        "excluded_file_count": { "type": "integer", "minimum": 0 },
+        "unreadable_file_count": { "type": "integer", "minimum": 0 },
+        "total_diff_lines": { "type": "integer", "minimum": 0 },
+        "total_diff_bytes": { "type": "integer", "minimum": 0 },
+        "batch_count": { "type": "integer", "minimum": 0 },
+        "estimated_stage1_agents": { "type": "integer", "minimum": 0 },
+        "estimated_stage2_agents_max": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

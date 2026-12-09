@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vuln-check.local/schemas/merged-findings.schema.json",
+  "title": "Merged and Blamed Security Findings",
+  "description": "Consolidated findings after mechanical deduplication, Stage 2 verification attachment, and git blame attribution.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run_id", "findings", "unverified_files"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "file",
+          "line",
+          "original_line",
+          "category",
+          "cwe_id",
+          "severity",
+          "confidence",
+          "claim",
+          "root_cause",
+          "data_flow",
+          "verified_facts",
+          "unverified_points",
+          "exploit_scenario",
+          "recommendation",
+          "verification",
+          "merge_info",
+          "introduced_revision"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "original_line": { "type": "string" },
+          "category": { "type": "string" },
+          "cwe_id": { "type": "string", "pattern": "^CWE-[0-9]+$" },
+          "severity": { "type": "string", "enum": ["high", "medium", "low"] },
+          "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "claim": { "type": "string" },
+          "root_cause": { "type": "string" },
+          "data_flow": { "type": "string" },
+          "verified_facts": { "type": "array", "items": { "type": "string" } },
+          "unverified_points": { "type": "array", "items": { "type": "string" } },
+          "exploit_scenario": { "type": "string" },
+          "recommendation": { "type": "string" },
+          "verification": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "evidence", "citations", "suppression_rule_id", "remaining_checks"],
+            "properties": {
+              "status": { "type": "string", "enum": ["not_required", "confirmed", "refuted", "uncertain"] },
+              "evidence": { "type": "string" },
+              "citations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["file", "line", "snippet"],
+                  "properties": {
+                    "file": { "type": "string" },
+                    "line": { "type": "integer", "minimum": 1 },
+                    "snippet": { "type": "string" }
+                  }
+                }
+              },
+              "suppression_rule_id": { "type": ["string", "null"] },
+              "remaining_checks": { "type": "array", "items": { "type": "string" } }
+            }
+          },
+          "merge_info": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["representative_id", "merge_reason", "children"],
+            "properties": {
+              "representative_id": { "type": "string" },
+              "merge_reason": { "type": ["string", "null"] },
+              "children": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "file", "line", "original_line", "severity", "confidence", "claim"],
+                  "properties": {
+                    "id": { "type": "string" },
+                    "file": { "type": "string" },
+                    "line": { "type": "integer", "minimum": 1 },
+                    "original_line": { "type": "string" },
+                    "severity": { "type": "string", "enum": ["high", "medium", "low"] },
+                    "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+                    "claim": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "introduced_revision": {
+            "type": "string",
+            "description": "40-char commit SHA, '既存', '削除', or '不明'"
+          }
+        }
+      }
+    },
+    "unverified_files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "reason"],
+        "properties": {
+          "path": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    }
+  }
+}

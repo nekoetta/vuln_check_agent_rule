@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vuln-check.local/schemas/stage2-verify.schema.json",
+  "title": "Stage 2 Independent Verification Output",
+  "description": "Verification verdict produced by an independent Stage 2 agent without access to Stage 1 reasoning.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "finding_id",
+    "status",
+    "evidence",
+    "citations",
+    "suppression_rule_id",
+    "remaining_checks"
+  ],
+  "properties": {
+    "finding_id": {
+      "type": "string",
+      "pattern": "^B[0-9]{3}-F[0-9]{3}$"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["confirmed", "refuted", "uncertain"]
+    },
+    "evidence": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Factual explanation supporting confirmed, refuted, or uncertain verdict"
+    },
+    "citations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "snippet"],
+        "properties": {
+          "file": { "type": "string", "minLength": 1 },
+          "line": { "type": "integer", "minimum": 1 },
+          "snippet": { "type": "string", "minLength": 1 }
+        }
+      },
+      "description": "Concrete file/line citations from read-only context or release-version source"
+    },
+    "suppression_rule_id": {
+      "type": ["string", "null"],
+      "description": "Matching suppression rule ID from sec-review.toml if refuted by policy, else null"
+    },
+    "remaining_checks": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Items still requiring human verification (mandatory when status is uncertain)"
+    }
+  }
+}
