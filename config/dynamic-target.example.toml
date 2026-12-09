@@ -1,0 +1,26 @@
+# Target configuration template for sec-exec-verify (Stage 11 isolated dynamic verification)
+
+[runtime]
+# Only strong isolation runtimes are permitted (kata / runsc). Standard runc/crun is rejected by code.
+containerd_runtime = "io.containerd.kata.v2"
+namespace = "default"
+use_sudo = true
+preflight_image = "localhost/sec-sandbox-base:latest"
+
+[target]
+name = "example-rust-target"
+# Pre-built container image imported into containerd (never built or mutated inside verification runs)
+image = "localhost/example-rust-target:latest"
+# Command executed inside the isolated microVM; /poc is mounted read-only during verification
+command = ["/usr/local/bin/target-app", "--input-file", "/poc/input.txt"]
+# Hard resource and time bounds per microVM run
+memory_limit_bytes = 536870912
+timeout_secs = 20
+# Number of independent fresh-microVM runs to distinguish confirmed vs flaky
+verify_repeats = 3
+
+[detector]
+# Cheap deterministic gate evaluated before any agent judgment:
+# "exit_code_nonzero", "stdout_regex", "stderr_regex", or "panic_or_sanitizer"
+kind = "panic_or_sanitizer"
+pattern = "panicked at|AddressSanitizer|SIGSEGV|root:x:0:0"

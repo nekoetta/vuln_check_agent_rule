@@ -7,7 +7,8 @@ use serde::Serialize;
 use crate::error::AppResult;
 use crate::fs_util::atomic_write_bytes;
 use crate::model::{
-    HumanReviewEntry, Manifest, MergedFinding, MergedFindingsReport, Severity, VerificationStatus,
+    ExecutionResultEntry, ExecutionResultsFile, HumanReviewEntry, Manifest, MergedFinding,
+    MergedFindingsReport, Severity, VerificationStatus,
 };
 
 #[derive(Debug, Serialize)]
@@ -49,6 +50,17 @@ pub fn run_report(work_dir: &Path) -> AppResult<ReportSummary> {
         BTreeMap::new()
     };
 
+    let exec_results_path = work_dir.join("dynamic/execution-results.json");
+    let exec_results: BTreeMap<String, ExecutionResultEntry> = if exec_results_path.exists() {
+        let file: ExecutionResultsFile = serde_json::from_slice(&fs::read(&exec_results_path)?)?;
+        file.results
+            .into_iter()
+            .map(|r| (r.finding_id.clone(), r))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+
     let (refuted, active): (Vec<&MergedFinding>, Vec<&MergedFinding>) = merged
         .findings
         .iter()
@@ -61,8 +73,15 @@ pub fn run_report(work_dir: &Path) -> AppResult<ReportSummary> {
         .count();
     let low_count = active.iter().filter(|f| f.severity == Severity::Low).count();
 
-    let html = render_html(&manifest, &merged, &active, &refuted, &human_reviews);
-    let csv = render_csv(&merged.findings, &human_reviews);
+    let html = render_html(
+        &manifest,
+        &merged,
+        &active,
+        &refuted,
+        &human_reviews,
+        &exec_results,
+    );
+    let csv = render_csv(&merged.findings, &human_reviews, &exec_results);
 
     let html_rel = "report/report.html".to_string();
     let csv_rel = "report/findings.csv".to_string();
@@ -88,6 +107,7 @@ fn render_html(
     active: &[&MergedFinding],
     refuted: &[&MergedFinding],
     human_reviews: &BTreeMap<String, HumanReviewEntry>,
+    exec_results: &BTreeMap<String, ExecutionResultEntry>,
 ) -> String {
     let high_count = active.iter().filter(|f| f.severity == Severity::High).count();
     let medium_count = active
@@ -188,7 +208,7 @@ summary { cursor:pointer; font-weight:600; }
     if active.is_empty() {
         out.push_str("<p>有効な指摘はありません。</p>\n");
     } else {
-        out.push_str(&render_findings_table(active, human_reviews));
+        out.push_str(&render_findings_table(active, human_reviews, exec_results));
     }
 
     // Refuted findings folded in <details> (Principle 4: never silently drop).
@@ -199,7 +219,7 @@ summary { cursor:pointer; font-weight:600; }
     if refuted.is_empty() {
         out.push_str("<p>反証済みの指摘はありません。</p>\n");
     } else {
-        out.push_str(&render_findings_table(refuted, human_reviews));
+        out.push_str(&render_findings_table(refuted, human_reviews, exec_results));
     }
     out.push_str("</details>\n");
 
@@ -253,6 +273,7 @@ summary { cursor:pointer; font-weight:600; }
 fn render_findings_table(
     findings: &[&MergedFinding],
     human_reviews: &BTreeMap<String, HumanReviewEntry>,
+    exec_results: &BTreeMap<String, ExecutionResultEntry>,
 ) -> String {
     let mut out = String::new();
     out.push_str("<table><thead><tr>");
@@ -296,6 +317,19 @@ fn render_findings_table(
             )
         };
 
+        let exec_note = exec_results
+            .get(&f.id)
+            .map(|e| {
+                format!(
+                    "<br><span class=\"badge sev-high\">実行検証: {} ({}/{})</span><br><small>成果物: <code>{}</code></small>",
+                    escape_html(&e.status),
+                    e.reproductions,
+                    e.attempts,
+                    escape_html(&e.artifact_dir)
+                )
+            })
+            .unwrap_or_default();
+
         out.push_str("<tr>");
         out.push_str(&format!(
             "<td><code>{}</code><br><span class=\"badge {}\">{}</span><br><small>conf: {:.2}</small>{}</td>",
@@ -313,11 +347,12 @@ fn render_findings_table(
             escape_html(&f.introduced_revision)
         ));
         out.push_str(&format!(
-            "<td><strong>{}</strong><br><code>{}</code><br>検証: <code>{}</code><br><small>{}</small></td>",
+            "<td><strong>{}</strong><br><code>{}</code><br>検証: <code>{}</code><br><small>{}</small>{}</td>",
             escape_html(&f.category),
             escape_html(&f.cwe_id),
             escape_html(f.verification.status.as_str()),
-            escape_html(&f.verification.evidence)
+            escape_html(&f.verification.evidence),
+            exec_note
         ));
         out.push_str(&format!(
             "<td><strong>{}</strong><br>原因: {}<br>悪用: {}</td>",
@@ -372,20 +407,26 @@ fn escape_html(input: &str) -> String {
 fn render_csv(
     findings: &[MergedFinding],
     human_reviews: &BTreeMap<String, HumanReviewEntry>,
+    exec_results: &BTreeMap<String, ExecutionResultEntry>,
 ) -> String {
     let mut out = String::from(
-        "id,severity,confidence,verification_status,file,line,introduced_revision,category,cwe_id,claim,recommendation,human_decision\n",
+        "id,severity,confidence,verification_status,exec_verification_status,file,line,introduced_revision,category,cwe_id,claim,recommendation,human_decision\n",
     );
     for f in findings {
         let human_decision = human_reviews
             .get(&f.id)
             .map(|h| h.decision.as_str())
             .unwrap_or("");
+        let exec_status = exec_results
+            .get(&f.id)
+            .map(|e| e.status.as_str())
+            .unwrap_or("");
         let cols = [
             f.id.as_str(),
             f.severity.as_str(),
             &format!("{:.2}", f.confidence),
             f.verification.status.as_str(),
+            exec_status,
             f.file.as_str(),
             &f.line.to_string(),
             f.introduced_revision.as_str(),

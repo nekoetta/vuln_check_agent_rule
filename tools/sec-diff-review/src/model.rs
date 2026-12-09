@@ -354,3 +354,26 @@ pub struct HumanReviewEntry {
     pub reviewed_at: String,
 }
 
+/// Optional supplemental Stage 11 dynamic execution verification results
+/// stored in dynamic/execution-results.json without mutating static findings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExecutionResultsFile {
+    pub schema_version: String,
+    pub run_id: String,
+    pub runtime: String,
+    pub results: Vec<ExecutionResultEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExecutionResultEntry {
+    pub finding_id: String,
+    pub status: String,
+    pub attempts: usize,
+    pub reproductions: usize,
+    pub detector_kind: String,
+    pub detector_signal: String,
+    pub artifact_dir: String,
+    pub summary: String,
+    pub executed_at: String,
+}
+
