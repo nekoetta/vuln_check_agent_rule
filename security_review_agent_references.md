@@ -1,87 +1,63 @@
-# リリース差分セキュリティレビュー 関連 OSS・公開リポジトリ調査
+> Japanese translation: [security_review_agent_references.ja.md](./security_review_agent_references.ja.md)
 
-[security-runbook.md](./security-runbook.md) の概念設計を Agent Rule / Skill /
-CLI ツールへ落とし込むにあたり、GitHub
-等で公開されている類似の仕組み・リファレンス実装を調査した結果をまとめる。
+# Release Diff Security Review — Related OSS & Reference Implementations
 
----
-
-## 1. 調査サマリー
-
-「LLM による静的発見と独立検証（反証）の分離」「Git
-差分へのスコープ限定」「隔離サンドボックスでの再現検証」といったアプローチは、主要な
-AI ベンダーやセキュリティ監査企業から複数の実装が公開されている。
-
-一方で、公開ツールの多くは **「軽量な PR 単位のレビュー」** か
-**「リポジトリ全体の自律ハント」**
-に寄っており、[security-runbook.md](./security-runbook.md)
-が持つ以下の設計要素まで包括している例は少ない。
-
-- サイズ基準の決定的バッチ分割（巨大コードベースでのコスト・負荷均一化）
-- 行の原文・導入リビジョン追跡、カバレッジ機械検査
-- 反証済み・対象外・未確認を黙って落とさない監査可能性
-- 実行前のコスト見積り・承認ゲートと段階ごとの再開可能性
-
-したがって、**プロンプト構成・Skill
-分割・隔離実行の知見は公開リポジトリを参考にしつつ、決定的な前処理・機械検査・レポート生成は専用
-CLI（例: Rust 単一バイナリ）で補完するハイブリッド構成**が最も現実的である。
+This document surveys public GitHub repositories and reference implementations relevant to translating [security_check_concept.md](./security_check_concept.md) into Agent Rules, Skills, and deterministic CLI tools.
 
 ---
 
-## 2. 公開リポジトリ一覧（分類別）
+## 1. Executive Summary
 
-### 2.1 全体思想が最も近いリファレンス実装（静的＋独立検証＋隔離実行）
+Patterns such as separating static LLM discovery from independent adversarial verification, scoping to Git diffs, and isolating dynamic reproduction inside sandboxes have been published by major AI vendors and security audit firms.
 
-| リポジトリ                                                                                                    | 提供元 / 概要                                           | 本設計との対応・参考になる点                                                                                                                                                                                                                                                                                                                                                     |
-| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [anthropics/defending-code-reference-harness](https://github.com/anthropics/defending-code-reference-harness) | Anthropic 公式の防御的セキュリティ調査リファレンス実装  | ・`/threat-model` → `/vuln-scan`（静的）→ `/triage`（独立検証・重複排除）→ `/patch` の Skill 構成<br>・実行検証を行う自律パイプライン（`harness/`、`dnr_harness/`）を明確に分離し、**gVisor サンドボックス外での実行を拒否**する設計<br>・秘密情報をマウントしない運用方針、`docs/best-practices.md` / `docs/security.md` / `docs/agent-sandbox.md` などの設計原則集が参考になる |
-| [CMUL8/spotlight](https://github.com/CMUL8/spotlight)                                                         | Apache 2.0 のマルチエージェント型セキュリティエンジニア | ・`Recon → Investigate（並列） → Reduce（CWE/OWASP 分類・重複排除） → Reproduce（egress 遮断サンドボックスで実行再現） → Remediate → Verify（新コンテキストの独立エージェントで再検証＋バックドア検査） → Attest（Ed25519 署名レポート）` の 7 段階構成<br>・独立検証や秘匿情報マスク（Warden）、署名付き監査ログの設計が参考になる                                              |
+However, most public tools focus either on **lightweight PR-level reviews** or **autonomous full-repository bug hunting**, and rarely cover all of the operational guarantees required by [security_check_concept.md](./security_check_concept.md):
 
----
+- Deterministic size-based batching (even cost and agent load across large diffs)
+- Exact `original_line` verification, `git blame` attribution, and mechanical file-coverage checks
+- Auditability that never silently drops refuted, excluded, or unverified items
+- Pre-execution cost estimation/approval gates and per-stage resumability
 
-### 2.2 差分（Diff / PR）セキュリティレビュー特化
-
-| リポジトリ                                                                                          | 提供元 / 概要                                                      | 本設計との対応・参考になる点                                                                                                                                                                                                                                                                                                        |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [trailofbits/skills](https://github.com/trailofbits/skills)                                         | Trail of Bits による Claude Code / Codex 向けセキュリティ Skill 集 | ・[`plugins/differential-review`](https://github.com/trailofbits/skills/tree/main/plugins/differential-review) が差分セキュリティレビュー特化<br>・偽陽性チェック（`fp-check`）、CVSS 評価（`cvss-scoring`）、バリアント解析（`variant-analysis`）、危険な API 設計（`sharp-edges`）など、第 7 章の観点・トリアージ設計の参考になる |
-| [anthropics/claude-code-security-review](https://github.com/anthropics/claude-code-security-review) | Anthropic 公式の PR 差分向け GitHub Action                         | ・変更ファイルのみを対象としたセマンティック分析＋偽陽性フィルタリング＋PR コメント出力<br>・プロンプトインジェクション耐性がないため、外部コントリビュータの PR 自動実行を避けるなどの運用制約が明記されている                                                                                                                     |
-| [openai/codex-security](https://github.com/openai/codex-security)                                   | OpenAI 公式の CLI / TypeScript SDK / GitHub Action                 | ・`--diff` による Git 差分スキャン、候補の検証、パッチ提案、SARIF / JSON / CSV 出力<br>・`AGENTS.md` / `SECURITY.md` によるプロジェクト方針の取り込みや、`compose.apparmor.yaml` 等のコンテナ分離構成を持つ                                                                                                                         |
+Consequently, the most practical architecture combines **Skill/prompt and isolation patterns inspired by these references** with **dedicated deterministic Rust CLIs** for preprocessing, mechanical verification, and reporting.
 
 ---
 
-### 2.3 「発見役と検証役の分離」・「機械検査」の参考実装
+## 2. Public Repositories by Category
 
-| リポジトリ                                                                          | 提供元 / 概要                                              | 本設計との対応・参考になる点                                                                                                                                                                                                                           |
-| ----------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [Consensys/repo-security-review](https://github.com/Consensys/repo-security-review) | Consensys の Claude Code Skill（`--pr` 差分モード対応）    | ・各フェーズを隔離サブエージェントで実行し、**Finder → Judgment の信頼境界**を設けてレポートへ流す構造<br>・`--poc`（PoC スクリプト生成のみ・非実行）と `--runtime`（Docker / Playwright による動的検証）を分離している点が第 6 章の切り分けと一致する |
-| [zhixuli0406/vettalon](https://github.com/zhixuli0406/vettalon)                     | マルチモデル対応のローカルファースト・セキュリティ監査 CLI | ・決定論的ツール（Semgrep / Gitleaks 等）＋複数モデルレビューの後段に、**別モデルによる「反証」ステップ**を配置<br>・LLM の行番号ハルシネーションを防ぐため、**非 LLM によるファイル・行の決定的な検証**を組み込んでおり、第 3 章原則 6 の具体例になる |
+### 2.1 Closest End-to-End References (Static + Independent Verification + Isolated Execution)
+
+| Repository | Maintainer / Summary | Key Takeaways for This Design |
+| --- | --- | --- |
+| [anthropics/defending-code-reference-harness](https://github.com/anthropics/defending-code-reference-harness) | Anthropic's official defensive security research reference harness | - Skill progression (`/threat-model` -> `/vuln-scan` -> `/triage` -> `/patch`)<br>- Strictly separates autonomous execution pipelines and **refuses execution outside a gVisor sandbox**<br>- Zero-secret mount policy and design guides (`docs/best-practices.md`, `docs/security.md`, `docs/agent-sandbox.md`) |
+| [CMUL8/spotlight](https://github.com/CMUL8/spotlight) | Apache 2.0 multi-agent security engineer | - 7-stage pipeline: `Recon -> Investigate (parallel) -> Reduce (CWE/OWASP dedup) -> Reproduce (egress-blocked sandbox) -> Remediate -> Verify (fresh independent agent) -> Attest (Ed25519 signed report)`<br>- Strong patterns for secret masking (Warden) and signed audit trails |
+
+### 2.2 Diff / PR Security Review Specialists
+
+| Repository | Maintainer / Summary | Key Takeaways for This Design |
+| --- | --- | --- |
+| [trailofbits/skills](https://github.com/trailofbits/skills) | Trail of Bits security skills for coding agents | - `plugins/differential-review` targets diff-scoped reviews<br>- Modular triage patterns: `fp-check`, `cvss-scoring`, `variant-analysis`, `sharp-edges` |
+| [anthropics/claude-code-security-review](https://github.com/anthropics/claude-code-security-review) | Anthropic's official PR diff GitHub Action | - Changed-files-only semantic analysis + false-positive filtering<br>- Explicitly warns against running on untrusted external PRs due to prompt-injection risk |
+| [openai/codex-security](https://github.com/openai/codex-security) | OpenAI CLI / TypeScript SDK / GitHub Action | - `--diff` Git scanning, candidate verification, patch suggestions, SARIF/JSON/CSV output<br>- `AGENTS.md` / `SECURITY.md` policy integration and container isolation configs |
+
+### 2.3 Discovery/Verification Separation & Mechanical Checks
+
+| Repository | Maintainer / Summary | Key Takeaways for This Design |
+| --- | --- | --- |
+| [Consensys/repo-security-review](https://github.com/Consensys/repo-security-review) | Consensys security review skill (`--pr` diff mode) | - Isolated subagents per phase with a **Finder -> Judgment trust boundary**<br>- Clean split between non-executing `--poc` and `--runtime` dynamic verification |
+| [zhixuli0406/vettalon](https://github.com/zhixuli0406/vettalon) | Local-first multi-model security audit CLI | - Combines deterministic tools + LLM review followed by an **adversarial refutation pass**<br>- **Non-LLM deterministic file/line verification** to eliminate LLM line-number hallucinations (Principle 6) |
+
+### 2.4 Additional Related Projects & Indexes
+
+| Repository | Summary | Relevance |
+| --- | --- | --- |
+| [gadievron/raptor](https://github.com/gadievron/raptor) | CodeQL/Semgrep + multi-stage LLM exploitability validation | Static analyzer + LLM validation integration |
+| [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness) | 12-stage Discover / Remediate / Validate harness | Adversarial validation & independent review panels |
+| [google/oss-fuzz-gen](https://github.com/google/oss-fuzz-gen) | LLM fuzz-target generation framework | Reducing false positives in dynamic reproduction |
+| [huhusmang/Awesome-LLMs-for-Vulnerability-Detection](https://github.com/huhusmang/Awesome-LLMs-for-Vulnerability-Detection) | Curated index of papers and OSS agents | Ongoing tracking of benchmarks and tools |
 
 ---
 
-### 2.4 その他の関連プロジェクト・インデックス
+## 3. Architectural Implications
 
-| リポジトリ                                                                                                                  | 概要                                                                                                   | 参考箇所                                 |
-| --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
-| [gadievron/raptor](https://github.com/gadievron/raptor)                                                                     | CodeQL / Semgrep と LLM による多段階 exploitability 検証（`/validate`）を組み合わせた Claude Code 基盤 | 静的解析ツールと LLM 検証の連携パターン  |
-| [visa/visa-vulnerability-agentic-harness](https://github.com/visa/visa-vulnerability-agentic-harness)                       | Discover / Remediate / Validate の 12 段階エージェントハーネス                                         | 敵対的検証・独立レビューパネルの段階設計 |
-| [google/oss-fuzz-gen](https://github.com/google/oss-fuzz-gen)                                                               | Google による LLM ファズターゲット生成フレームワーク                                                   | 動的検証における偽陽性抑制の知見         |
-| [huhusmang/Awesome-LLMs-for-Vulnerability-Detection](https://github.com/huhusmang/Awesome-LLMs-for-Vulnerability-Detection) | LLM 脆弱性検出の論文・OSS エージェントの網羅的インデックス                                             | 最新ツール・ベンチマークの継続的な追跡   |
-
----
-
-## 3. 概念設計への落とし込みに向けた示唆
-
-1. **静的段階（第 1・2 段階）と実行段階（第 6 章）は必ず境界を引く**
-   - `defending-code-reference-harness` や `repo-security-review`
-     でも、静的レビュー系
-     Skill（読み取り・レポート出力のみ）と、対象コードを実行するパイプライン（gVisor
-     / Docker 隔離必須）は明確に別の仕組みとして扱われている。
-   - まずは第 1・2 段階（①〜⑩）を本体として構築し、第 6
-     章（⑪）は独立した実行ハーネスとして後から接続する構成が安全である。
-2. **「決定性・機械検査・監査ログ」は非 LLM ツール（Rust CLI 等）に逃がす**
-   - `vettalon` の行番号検証や `spotlight`
-     の三段階シークレットマスクのように、**「全ファイルがカバレッジに載っているか」「行の原文が実ファイルと一致するか」「秘密情報が混入していないか」「サイズ基準で決定的に分割されているか」**
-     はプログラム側で強制するほうが確実で安価になる。
-3. **検証役の独立性は「会話コンテキストを分離するランタイム」で担保する**
-   - プロンプトの注意書きだけで独立性を保つのではなく、新しいエージェントコンテキストに「指摘の場所と主張だけ」を渡すオーケストレーション層（本環境の
-     `run_workflow` 等）で構造的に強制する。
+1. **Draw a hard boundary between static review (Stages 1–10) and dynamic execution (Stage 11)**: Keep static review read-only and ship dynamic reproduction as a separate binary and skill enforcing strong isolation.
+2. **Offload determinism, mechanical checks, and audit logs to non-LLM Rust CLIs**: Coverage verification, `original_line` checks, 0-secret scans, and deterministic size-based batching are far cheaper and more reliable in compiled code.
+3. **Enforce verifier independence structurally**: Strip Stage 1 reasoning in code before invoking a fresh Stage 2 subagent context rather than relying solely on prompt instructions.

@@ -1,301 +1,230 @@
-# リリース差分セキュリティレビュー 概念設計
+> Japanese translation: [security_check_concept.ja.md](./security_check_concept.ja.md)
 
-## 1. 目的
+# Release Diff Security Review — Conceptual Design
 
-- リリースで変わったコード(基準ブランチ → リリースブランチの差分)に対し、**1
-  回の実行で**静的なセキュリティレビューを行い、人が確認できる候補一覧にまとめる。
-- 結果は「実行で確認した脆弱性」ではなく「静的な候補」である。最終判断は人が行う。
-- 差分だけを対象にして、巨大なコードベースでも、費用と時間を現実的な範囲に収める。
+## 1. Purpose
 
-## 2. スコープ
+- Perform a static security review of code changed in a release (diff between a base branch and a release branch) **in a single run**, producing a candidate list for human review.
+- Results are **static candidates**, not runtime-confirmed vulnerabilities. Final judgment always belongs to humans.
+- By scoping strictly to the diff, keep cost and runtime practical even on large codebases.
 
-| 対象               | 内容                                                                                                                                                                      |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 入力               | バージョン管理上の 2 つの参照(基準とリリース)の差分、および未変更コード(呼び出し先の確認用)                                                                               |
-| 出力               | 指摘の一覧(重大度、確信度、根拠、導入リビジョン)、検証結果、対象外・未確認の明示、HTML レポート                                                                           |
-| 対象外             | 差分に関係しない既存コードの網羅的な監査。第 1・2 段階では、ビルド、実行、動的な検査もしない(実行による検証は、任意の別段階。第 6 章)                                     |
-| 前提               | 実行前に費用の見積りを示し、利用者の承認を得る(既定は実行しない)                                                                                                          |
-| 上位の流れとの関係 | リリース前の総合チェック(性能など)と同じ差分を対象にし、そのオプションの 1 つとして呼び出される。性能面のチェックとは独立して実行でき、結果は同じレポート群にまとめられる |
-| 対象リポジトリ     | 対象は設定で決め、対象外のリポジトリを明示できる。リポジトリごとに、基準と ref の取り方、対象ファイルの種類、文脈として出すディレクトリ、言語、雛形を持つ                 |
+## 2. Scope
 
-## 3. 設計原則
+| Item | Description |
+| --- | --- |
+| Input | Diff between two VCS references (base and release) plus unchanged code (for tracing callees/callers) |
+| Output | Findings list (severity, confidence, rationale, introducing revision), verification results, explicit excluded/unverified lists, HTML report |
+| Out of Scope | Exhaustive audit of unchanged legacy code. Stages 1–2 perform no building, execution, or dynamic testing (execution-based verification is an optional separate stage: Chapter 6) |
+| Prerequisite | Present a cost estimate before execution and obtain explicit user approval (default is **off**) |
+| Relationship to Higher-Level Checks | Targets the same release diff as pre-release checks (e.g., performance) as an optional module; runs independently and outputs into the same report set |
+| Target Repositories | Configured per repository (with explicit opt-out); each repository defines base/release ref resolution, target file types, read-only context directories, language/stack, and templates |
 
-1. **差分に集中し、周辺は読み取り専用で参照する**:
-   レビューの対象は変更された行。未変更の呼び出し先は、別の読み取り専用ツリーに置いて、たどれるようにする。
-2. **第 1・2 段階はすべて静的、かつ再現できる**: 実行全体で 1
-   つのリビジョンに固定する。準備の出力は決定的(同じ入力なら同じ結果)にする。コードを動かす検証は、隔離された別の段階に限る(第
-   6 章)。
-3. **発見と検証を分ける**: 第 1
-   段階は取りこぼしを避けて広く拾い(迷えば低い確信度で報告)、第 2
-   段階が反証を試みる。
-4. **何も黙って落とさない**:
-   反証された指摘は折りたたんで残す。対象外のファイル、未確認のファイル、読めなかったファイルは、一覧に必ず出す。
-5. **根拠を追跡できる**:
-   指摘ごとに、場所(ファイルと行)、行の原文、その行を導入したリビジョンを持つ。
-6. **機械で検査できることは機械で検査する**:
-   レビューの網羅(全ファイルが確認済みに載っているか)、行番号の妥当性、秘密の混入を、ツールで確かめる。
-7. **人が最後に確認する**:
-   重大度が高い指摘は、必ず人がコードを読んで確認し、その記録を残す。
-8. **秘密を出力に含めない**: 鍵や資格情報は、名前だけを書く。
-9. **検証役の独立性を保つ**:
-   検証役には、指摘の場所と主張だけを渡し、レビュアーの推論や他の検証役の判断を見せない。新しい文脈で起動し、レビュアーの会話を引き継がない(説得されないため)。
-10. **失敗は黙らせず、既定は「残す」側に倒す**:
-    解析できない出力、判定不能、確認しきれない項目は、捨てずに「未確定」「未確認」として残す。取りこぼしより、確認の手間のほうを選ぶ。
-11. **作業の成果物は機密として扱う**:
-    ソースのコピー、差分、文脈ツリーには、秘密や個人情報が含まれ得る。保管場所を限定し、不要になったら削除する。
+## 3. Design Principles
 
-## 4. 全体像
+1. **Focus on the diff; inspect surrounding code read-only**: Review changed lines while exposing unchanged callees/callers in a separate read-only tree.
+2. **Stages 1–2 are strictly static and reproducible**: Pin a single revision for the entire run and make preprocessing deterministic (identical input yields identical output). Executing target code is restricted to an isolated separate stage (Chapter 6).
+3. **Separate discovery from verification**: Stage 1 prioritizes recall (when unsure, report with lower confidence); Stage 2 attempts to refute.
+4. **Never silently drop anything**: Fold refuted findings rather than deleting them. Always list excluded, unverified, and unreadable files.
+5. **Maintain traceable evidence**: Every finding carries location (`file` and `line`), exact `original_line`, and the introducing revision.
+6. **Mechanically verify everything that can be mechanically verified**: Use deterministic tools to verify file coverage, line-number validity, and absence of leaked secrets.
+7. **Humans perform final confirmation**: High-severity findings must always be code-reviewed by a human with a recorded decision.
+8. **Never include secrets in output**: Reference keys and credentials by variable/key name only.
+9. **Enforce verifier independence**: Pass only the finding's location and claim to Stage 2 verifiers—never Stage 1 reasoning or other verifiers' judgments—and run each verifier in a fresh context to avoid persuasion bias.
+10. **Never silence failures; default to keeping**: Unparseable outputs, inconclusive verdicts, or incomplete files are retained as "uncertain" or "unverified" rather than dropped. Prefer review effort over missed vulnerabilities.
+11. **Treat work artifacts as confidential**: Source copies, diffs, and context trees may contain secrets or PII. Restrict storage permissions and delete source copies once finalized.
 
-```text
-[基準 ref] [リリース ref]
-│
-▼
-① 固定 リビジョンを 1 つに固定
-② 準備 変更ファイルの一覧 → リリース版の全文 + 差分(文字コードと改行を正規化)
-③ 文脈出力 未変更層の読み取り専用コピー
-④ 分割 呼び出しインデックス + サイズ基準のバッチ分割
-│
-▼
-⑤ 第 1 段階 バッチごとに並列レビュー → 指摘 + カバレッジ
-⑥ 第 2 段階 上位レイヤーの確認が必要な指摘だけを検証 → 確認 / 反証 / 未確定
-⑦ 統合 重複と同根の指摘をまとめる
-⑧ 人の確認 重大度が高いものを人が読んで確認
-⑨ 由来の特定 指摘の行を導入したリビジョンを調べる
-⑩ レポート HTML + 一覧(CSV など)
-│
-▼ (任意・別段階。第 6 章)
-⑪ 実行検証 高重大度の指摘を、隔離環境で動かして再現を確かめる
+## 4. End-to-End Overview
+
+```mermaid
+flowchart TD
+    Refs["Base ref / Release ref"] --> S1["1. Pin revisions to single commit SHAs"]
+    S1 --> S2["2. Prepare changed files (release full text + normalized UTF-8/LF diffs)"]
+    S2 --> S3["3. Export read-only context tree of unchanged layers"]
+    S3 --> S4["4. Build call index + deterministic size-based batches"]
+    S4 --> S5["5. Stage 1: Parallel batch review -> Findings + Coverage"]
+    S5 --> S6["6. Stage 2: Verify upper-layer-dependent findings -> Confirmed / Refuted / Uncertain"]
+    S6 --> S7["7. Merge duplicate and same-root-cause findings"]
+    S7 --> S8["8. Human review of high-severity findings"]
+    S8 --> S9["9. Attribute introducing revision via git blame"]
+    S9 --> S10["10. Render HTML + CSV reports"]
+    S10 -.->|Optional separate stage: Chapter 6| S11["11. Isolated execution verification of high-severity findings"]
 ```
 
-## 5. 構成要素
+## 5. Components
 
-| 要素             | 責務                                                                       | 設計上の要点                                                                                                   |
-| ---------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| 準備ツール       | 差分の取得、全文の取得、文字コードの統一、改行の正規化                     | 改行だけが変わったファイルは対象から外し、一覧に残す。読めないファイルは失敗として報告し、終了コードで知らせる |
-| 文脈出力ツール   | 未変更層の UTF-8 コピーを作る                                              | 読み取り専用。必要なディレクトリだけを指定する                                                                 |
-| 分割ツール       | 呼び出しインデックスとバッチを作る                                         | **ファイル名ではなくサイズで分ける**(層をまたぐ共有コードが、名前では対応づかないため)。出力は決定的           |
-| レビュアー(複数) | バッチ内の変更を静的にレビューし、指摘とカバレッジを書く                   | 言語ごとの雛形を使う。1 バッチ 1 エージェント、並列                                                            |
-| 検証役(複数)     | 他層に依存する指摘を、依存先を読んで確定する                               | 固定リビジョンの読み取り専用取得だけが許される                                                                 |
-| 統合             | 同じ場所・同じ種類は自動で、同根の指摘は根拠のある場合だけ手動で、まとめる | 統合後も元の指摘を代表の下に残し、重大度は最大のものを採る                                                     |
-| 由来特定ツール   | 指摘の行を導入したリビジョンを調べる                                       | 空白・改行だけの変更は無視する。行番号のずれは、行の原文で補正する                                             |
-| レポート生成     | 指摘、検証、対象外、未確認を 1 つの HTML にする                            | 反証済みは折りたたむ。件数は統合後で数える                                                                     |
+| Component | Responsibility | Key Design Points |
+| --- | --- | --- |
+| Preparation tool | Diff/full-text extraction, encoding unification, LF normalization | Exclude line-ending-only changes (record in excluded list); report unreadable files via explicit exit code |
+| Context exporter | Create UTF-8 read-only copy of unchanged layers | Read-only permissions; export only configured directories |
+| Splitter | Build call index and batches | **Split by diff size, not filename** (shared code across layers does not map by filename); deterministic output |
+| Reviewers (Stage 1) | Statically review one batch; output findings + coverage | Language-specific templates; 1 agent per batch in parallel |
+| Verifiers (Stage 2) | Resolve cross-layer findings by reading dependencies | Read-only access to pinned revision only |
+| Merger | Auto-merge same-location/same-type; evidence-backed manual merge for shared root cause | Keep original findings under representative; adopt maximum severity |
+| Attribution tool | Find introducing revision per finding line | Ignore whitespace/EOL-only changes; correct line drift via `original_line` |
+| Report generator | Consolidate findings, verdicts, excluded, and unverified into single HTML | Collapse refuted findings; report post-merge counts |
 
-## 6. 実行による検証(任意の別段階)
+## 6. Execution-Based Verification (Optional Separate Stage)
 
-### 6.1 目的と位置づけ
+### 6.1 Purpose & Positioning
 
-- 静的な指摘のうち、重大度が高く、動かして確かめる価値があるものについて、**実際に再現するか**を確かめる。再現できれば、「候補」から「実行で確認した指摘」に格上げできる。
-- 対象を絞る(重大度が高い指摘だけ)。静的レビューの結果を入力にして、後段に置く。静的レビューの結果を変更しない(格上げの記録を別に持つ)。
-- 実行する以上、**対象コードを動かすことの危険**が主な設計課題になる。検証の精度より、隔離を優先して設計する。
+- For high-severity static findings worth testing dynamically, verify whether they **actually reproduce** to promote candidates to "execution-confirmed findings."
+- Narrow scope (high severity only), placed strictly downstream of static review. Never mutate static review outputs; store promotion records separately.
+- **Safety of executing untrusted target code** is the primary design concern—prioritize isolation over verification accuracy.
 
-### 6.2 構成の概念
+### 6.2 Conceptual Flow
 
-```text
-静的な指摘(高重大度)
-│ 入力: 場所、種類、悪用の筋書き
-▼
-[調査環境] 対象を隔離して動かし、再現する入力(成果物)を作る ← 調査役
-│ 受け渡すのは成果物(再現入力と再現手順)だけ
-▼
-[検証環境] 調査役が一度も触れていない、まっさらな環境で再現を確かめる ← 検証役
-│
-▼
-確認 / 再現せず / 不安定 → 指摘に実行結果として付与
-│ (任意)
-▼
-修正案の生成と検証 → 人が読んでから採用
+```mermaid
+flowchart TD
+    In["High-severity static finding\n(location, category, exploit scenario)"] --> Inv["Investigation Environment (isolated)\nProduce reproduction artifact (input + steps)"]
+    Inv -->|"Artifact only crosses boundary"| Ver["Verification Environment (clean identical image)\nIndependent verifier tests reproduction"]
+    Ver --> Res["Confirmed / Not reproduced / Flaky\nAttach as supplemental execution result"]
+    Res -.->|Optional| Patch["Patch generation & verification -> Human review before adoption"]
 ```
 
-### 6.3 設計原則
+### 6.3 Design Principles
 
-1. **環境を分ける**:
-   調査と検証は、同じ元(同じ対象のビルド済みイメージ)から作った、別々の環境で行う。調査役が環境に仕込んだ状態が、検証に持ち込まれないようにする。**越えてよいのは成果物だけ**。
-2. **検証役は敵対的に構える**:
-   「再現しないはずだ」という立場で、反証を試みる。調査役の推論は見せない(説得されないため)。
-3. **実行できる証拠を優先する**:
-   文章の議論より、再現した挙動(例外、検出器の発火、漏れた値)を証拠にする。基準は、本物でしか満たせないところまで絞る(関係ない失敗や、資源不足では成立させない)。
-4. **安い関門を先に置く**:
-   プログラムで判定できる条件(検出器の信号、複数回の再現)を、エージェントによる判定の前に置く。
-5. **検出器は、脆弱性の種類ごとに選ぶ**:
-   メモリ破壊は検出用のビルド、インジェクションや認可の不備は、応答の内容や副作用の観察、というように、種類に合わせる。議論でしか証明できないもの(認証ロジックなど)は、実行検証の対象にせず、人のレビューに回す。
-6. **重複は根本原因で判断する**:
-   実行で得た複数の再現は、「同じ原因か」を意味で比べて、代表を選ぶ。形式的な一致(行番号など)だけで判断しない。
-7. **修正案は、実行で確かめてから、人が読む**:
-   修正案は、ビルドできるか、元の再現が止まるか、既存のテストが通るか、変形の入力で再発しないか、の順に確かめる。ただし、これが保証するのは「再現が消えたこと」だけで、「採用してよいこと」ではない。範囲外の変更、症状の抑止だけの対処、新しい攻撃面の追加がないか、人が読む。
-8. **自動適用しない**: 生成した修正案は、対象のリポジトリに自動では適用しない。
+1. **Separate environments**: Investigation and verification run in distinct clean environments created from the same pre-built image so investigation state never leaks into verification. **Only the reproduction artifact crosses the boundary.**
+2. **Adversarial verification**: Assume "it should not reproduce" and attempt to refute; do not expose investigator reasoning.
+3. **Prefer executable evidence**: Use concrete runtime signals (exceptions, sanitizers, leaked values) over prose arguments; exclude unrelated failures or resource exhaustion.
+4. **Cheap deterministic gates first**: Evaluate programmatic signals and multi-run repeatability before any LLM judgment.
+5. **Match detectors to vulnerability classes**: Sanitizer builds for memory corruption; response/side-effect observation for injection or authorization flaws. Keep logic-only issues (e.g., complex authz policy) in human review.
+6. **Deduplicate by root cause**: Compare semantic root cause rather than raw line numbers.
+7. **Verify patches dynamically, then review by human**: Check build, reproduction elimination, existing tests, and variant inputs—humans still review for out-of-scope edits, symptom suppression, or new attack surface.
+8. **Never auto-apply patches**: Never automatically apply generated patches to the target repository.
 
-### 6.4 隔離と安全(最重要)
+### 6.4 Isolation & Safety (Critical)
 
-| 項目             | 方針                                                                                                                                                                                               |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 隔離の強さ       | 通常のコンテナだけでは不十分とする。カーネルを共有しない、またはシステムコールを仲介する、強い隔離層(ユーザー空間カーネル、軽量 VM など)の中で動かす                                               |
-| ネットワーク     | 対象の環境は、**外部ネットワークに出られない**ようにする。外に出られるのは、オーケストレータ(管理側)だけ                                                                                           |
-| 資源             | メモリなどの上限を設ける。1 回の実行ごとに、まっさらな環境から始める                                                                                                                               |
-| 秘密             | 認証情報や鍵(クラウド、SSH、社内のバージョン管理、環境設定の秘密)を、環境にも、エージェントの実行環境にもマウントしない                                                                            |
-| 道具             | エージェントに渡す道具を最小にする(読む、書く、実行する)。外部状態に書き込める道具や、信頼できない拡張を接続しない                                                                                 |
-| 許可の方式       | 全承認の迂回(確認の無効化)を使わない。使うなら、強い隔離の中に限る                                                                                                                                 |
-| 対象由来の文字列 | 対象の出力(トレース、関数名、ビルド出力)は、プロンプトインジェクションの経路になり得る。データとして扱うことを明示し、境界を示して囲む。これは緩和策であって保証ではない。最後の防衛線は、人の確認 |
-| 後始末           | 強制終了しても、残ったプロセスと環境が残らないようにする。命名規則で一括で掃除できるようにする                                                                                                     |
+| Aspect | Policy |
+| --- | --- |
+| Isolation strength | Standard containers are insufficient. Require strong isolation that does not share the host kernel or mediates syscalls (lightweight microVMs or user-space kernels). |
+| Network | Target environments must have **no external network egress**; only the orchestrator may access external networks. |
+| Resources | Enforce memory/CPU/PID/time caps; start every run from a clean environment. |
+| Secrets | Never mount credentials or keys (cloud, SSH, VCS, env secrets) into target or agent execution environments. |
+| Tools | Grant minimal tools (read, write, execute); do not connect external write tools or untrusted extensions. |
+| Permission bypass | Never bypass approval prompts outside strong isolation. |
+| Untrusted target output | Traces, symbol names, and build logs are prompt-injection vectors. Explicitly delimit as untrusted data; human review remains the final defense. |
+| Cleanup | Ensure forced termination leaves zero lingering processes or VMs; enforce naming conventions for bulk cleanup. |
 
-### 6.5 再現性と運用
+### 6.5 Reproducibility & Operations
 
-- **環境の定義は、対象ごとのビルド定義と設定のペア**とする(ビルド手順、対象のパス、再ビルドの手順、回帰テスト、資源の上限)。管理側のコードは、対象が変わっても変えない。
-- 各段階の結果を、逐次、永続化する(途中で止まっても、読める記録と、再開に使える状態が残る)。再開では、終了済みの作業を飛ばし、失敗したものだけをやり直す。
-- 結果は毎回ばらつく。複数回の実行の和集合を取る。
-- 最初は小さく始め、費用と調整の感触を確かめてから広げる。並列度は、利用できる
-  API の上限から決める。
-- 記録(エージェントの会話)は、後でプロンプトを改善する材料として残す。
+- Pair each target with its build definition and config (build steps, binary path, regression tests, resource caps) while keeping orchestrator code target-agnostic.
+- Persist each stage incrementally so interrupted runs skip completed work and retry only failed units.
+- Treat runs as stochastic; take the union across runs, start small to calibrate cost, and bound parallelism by API limits.
+- Retain agent transcripts to refine prompts over time.
 
-### 6.6 差分レビューに足すときの論点
+### 6.6 Integration Considerations
 
-| 論点           | 内容                                                                                                                                   |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| 検出器         | 対象の言語とスタックに合わせて決める(応答の内容、例外、副作用)。メモリ破壊の検出器は、そのままでは使えない                             |
-| 対象の再現環境 | アプリケーションサーバー、データベース、外部システムとの電文のやり取りは、スタブやテスト用の環境が必要。本番に近い設定や秘密は入れない |
-| 範囲           | 第 2 段階までで残った、高重大度の指摘に絞る                                                                                            |
-| 費用           | 静的レビューに加えて、調査役が長いセッションを並列で動かす。見積りを示して承認を取る                                                   |
-| 結果の扱い     | 実行結果は、静的な指摘に付与する。格上げの根拠(再現した入力と手順)を残す                                                               |
+| Topic | Notes |
+| --- | --- |
+| Detectors | Match target language/stack (responses, exceptions, side effects); memory sanitizers do not apply directly to memory-safe web logic. |
+| Reproduction environment | App servers, DBs, and external integrations require stubs or test fixtures—never production configs or secrets. |
+| Scope | Restrict to high-severity findings surviving Stage 2. |
+| Cost | Present pre-execution estimates and obtain approval before running long investigation sessions. |
+| Result handling | Attach execution results alongside static findings, preserving reproduction input and steps. |
 
-## 7. レビュー観点の記述方針(公開資料との対応)
+## 7. Review Criteria & Public Standards
 
-レビューの観点は、**公開されている分類体系と標準に対応づけて**定義する。独自に書くのは、それらで定められない部分(対象スタックの事情、組織の判断)だけにする。
+Define review criteria mapped to **public taxonomies and standards**, adding custom text only for stack-specific nuances and organization policy.
 
-### 7.1 参照する公開資料
+### 7.1 Referenced Public Standards
 
-| 用途           | 資料                                                   | 使い方                                                                                                  |
-| -------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| 指摘の分類     | CWE(Common Weakness Enumeration)                       | 指摘の「種類」を CWE の ID で付ける。分類の定義と説明は、CWE の記述に従う                               |
-| 観点の大分類   | OWASP Top 10(Web アプリケーション)                     | 観点のカテゴリの骨格にする。版(年)を記録する                                                            |
-| 検証の水準     | OWASP ASVS(Application Security Verification Standard) | 認証、セッション、アクセス制御、入力処理、暗号などの要件を、観点の網羅性の確認に使う                    |
-| 実装の対策     | OWASP Cheat Sheet Series                               | 推奨対応の記述の根拠にする(パラメータ化クエリ、出力エスケープ、XXE 対策、デシリアライズ、CSRF 対策など) |
-| 言語固有の規約 | SEI CERT のセキュアコーディング標準(C、Java)           | メモリ安全性、整数、書式文字列、スレッドの共有状態、例外処理などの観点に使う                            |
-| 重大度         | CVSS(Common Vulnerability Scoring System)              | 重大度の尺度の参照元にする。本ツールの 3 段階は、CVSS の区分への対応表を持つ                            |
-| 脅威の整理     | STRIDE、OWASP の脅威モデリングの資料                   | 脅威モデルを任意の入力として与えるときの枠組みにする                                                    |
+| Purpose | Standard | Usage |
+| --- | --- | --- |
+| Classification | CWE | Assign CWE IDs and follow CWE definitions |
+| High-level taxonomy | OWASP Top 10 | Category backbone; record edition year |
+| Verification baseline | OWASP ASVS | Check coverage across auth, session, access control, input, crypto |
+| Remediation guidance | OWASP Cheat Sheet Series | Basis for concrete recommendations |
+| Language-specific rules | SEI CERT Secure Coding Standards | Memory safety, integers, concurrency, exceptions |
+| Severity | CVSS | Reference scale mapped to 3-tier severity |
+| Threat modeling | STRIDE / OWASP Threat Modeling | Optional threat model input framing |
 
-### 7.2 観点の大分類と対応(例)
+### 7.2 Category-to-Standard Mapping (Examples)
 
-| 観点                                                                    | OWASP Top 10(2021)での位置づけ                 | 代表的な CWE                                                                                                                                   |
-| ----------------------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| アクセス制御・認可(他人のデータ、権限のない機能)                        | A01 Broken Access Control                      | CWE-862(認可の欠如)、CWE-639(利用者が制御できる鍵による認可の回避)、CWE-285                                                                    |
-| 暗号・乱数・証明書                                                      | A02 Cryptographic Failures                     | CWE-327(弱い暗号)、CWE-330(不十分な乱数)、CWE-295(証明書の検証不備)、CWE-916(弱いパスワードハッシュ)                                           |
-| インジェクション(SQL、OS コマンド、XSS、テンプレート、XPath、LDAP など) | A03 Injection                                  | CWE-89、CWE-78、CWE-79、CWE-90、CWE-643                                                                                                        |
-| 設計上の欠陥(チェックの欠落、信頼の置き方)                              | A04 Insecure Design                            | CWE-840 などの業務ロジック系、CWE-367(チェックと使用の間の競合)                                                                                |
-| 設定・秘密情報                                                          | A05 Security Misconfiguration、A02             | CWE-798(ハードコードされた資格情報)、CWE-611(XXE)、CWE-16                                                                                      |
-| 認証・セッション                                                        | A07 Identification and Authentication Failures | CWE-287、CWE-384(セッション固定)、CWE-613(セッション期限)                                                                                      |
-| データの完全性・デシリアライズ                                          | A08 Software and Data Integrity Failures       | CWE-502(信頼できないデータのデシリアライズ)                                                                                                    |
-| ログ・エラー・情報の露出                                                | A09、A04                                       | CWE-200、CWE-209、CWE-532(ログへの機密情報の出力)                                                                                              |
-| サーバー側リクエスト偽造                                                | A10 Server-Side Request Forgery                | CWE-918                                                                                                                                        |
-| ファイル・パス                                                          | A01、A03                                       | CWE-22(パストラバーサル)、CWE-434(危険なファイルのアップロード)                                                                                |
-| 入力検証・フォームの一括反映                                            | A03、A04                                       | CWE-20、CWE-915(動的に決まる属性の不適切な更新)                                                                                                |
-| 並行性・共有状態                                                        | (Top 10 の分類外)                              | CWE-362(競合状態)、CWE-567(マルチスレッドでの共有データへの非同期アクセス)                                                                     |
-| メモリ安全性(C / C++)                                                   | (Top 10 の分類外)                              | CWE-787(範囲外の書き込み)、CWE-125(範囲外の読み取り)、CWE-416(解放後使用)、CWE-415(二重解放)、CWE-190(整数オーバーフロー)、CWE-134(書式文字列) |
-| 計算量・資源                                                            | A04                                            | CWE-1333(非効率な正規表現)、CWE-770(制限なしの資源の割り当て)、CWE-674(制御されない再帰)                                                       |
-| CSRF                                                                    | A01                                            | CWE-352                                                                                                                                        |
-| リダイレクト                                                            | A01                                            | CWE-601                                                                                                                                        |
+| Category | OWASP Top 10 (2021) | Representative CWEs |
+| --- | --- | --- |
+| Access control / authz | A01 Broken Access Control | CWE-862, CWE-639, CWE-285 |
+| Cryptography / PRNG / TLS | A02 Cryptographic Failures | CWE-327, CWE-330, CWE-295, CWE-916 |
+| Injection (SQL, OS, XSS, template, XPath, LDAP) | A03 Injection | CWE-89, CWE-78, CWE-79, CWE-90, CWE-643 |
+| Insecure design / business logic | A04 Insecure Design | CWE-840, CWE-367 |
+| Misconfiguration & secrets | A05 / A02 | CWE-798, CWE-611, CWE-16 |
+| Authentication & session | A07 Identification and Authentication Failures | CWE-287, CWE-384, CWE-613 |
+| Integrity & deserialization | A08 Software and Data Integrity Failures | CWE-502 |
+| Logging, errors, info exposure | A09 / A04 | CWE-200, CWE-209, CWE-532 |
+| SSRF | A10 Server-Side Request Forgery | CWE-918 |
+| File & path handling | A01 / A03 | CWE-22, CWE-434 |
+| Input validation / mass assignment | A03 / A04 | CWE-20, CWE-915 |
+| Concurrency & shared state | *(Outside Top 10)* | CWE-362, CWE-567 |
+| Memory safety (C / C++ / unsafe Rust) | *(Outside Top 10)* | CWE-787, CWE-125, CWE-416, CWE-415, CWE-190, CWE-134 |
+| Complexity & resources | A04 | CWE-1333, CWE-770, CWE-674 |
+| CSRF & open redirect | A01 | CWE-352, CWE-601 |
 
-- この表は例。実際には、対象のスタック(言語、フレームワーク)に合わせて、観点の一覧を作り、**各観点に
-  CWE の ID を付ける**。版は、実行の記録に残す。
+### 7.3 General Knowledge vs. Organization Policy
 
-### 7.3 一般的な知識で書ける範囲と、書けない範囲
+- Follow public definitions closely; document framework-specific pitfalls against official docs.
+- **"Do-not-report" suppression criteria** must be defined by the organization per repository with explicit rationale (attacker control, reachability, impact, concrete exploit path).
+- Record standard versions (OWASP Top 10 year, CWE version, ASVS version) in config and run metadata, and track revision history when updating criteria.
 
-| 区分                                                                                                                             | 方針                                                                                                                                                                                                                         |
-| -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 分類と定義                                                                                                                       | 公開資料の記述に従い、独自の言い換えは最小にする                                                                                                                                                                             |
-| 言語・フレームワークの一般的な落とし穴(例: テンプレートでの出力エスケープ、共有されるハンドラの状態、バインド変数を使わない SQL) | 公開資料と一般的な知識で書ける。具体的な API 名や設定名は、フレームワークの公式の文書に対応づける                                                                                                                            |
-| 重大度の定義                                                                                                                     | CVSS を参照元にし、本ツールの 3 段階との対応表を持つ。組織の基準(CVSS か、社内の尺度か)は、利用者が選ぶ                                                                                                                      |
-| 「報告しない」ものの判断                                                                                                         | **組織が自分の基準と理由で決める**。判断の軸は、攻撃者が制御できるか、到達できるか、影響があるか、具体的な悪用の筋があるか。具体的な一覧は、対象リポジトリごとに、理由を添えて保持する(ほかの資料の一覧を、そのまま写さない) |
-| 検証役に求める根拠                                                                                                               | 呼び出し元や定義を読み、場所を引用して示す。基準は、本ツール自身の規則として定める                                                                                                                                           |
-| プロンプトの文言                                                                                                                 | 自分たちの言葉で書く。公開資料の ID と名称を参照し、他の資料の文面を写さない                                                                                                                                                 |
+## 8. Finding Data Model
 
-### 7.4 保守
+| Field | Meaning |
+| --- | --- |
+| ID | Stable batch-scoped identifier |
+| Location | `file`, `line`, and exact `original_line` (for verification and drift correction) |
+| Category / CWE | Public taxonomy classification |
+| Severity / Confidence | 3-tier severity; self-reported confidence (`0.0–1.0`) |
+| Upper-layer verification | Whether required, target symbol/file, and neutral verification question |
+| Explanation | Root cause, source-to-sink data flow, verified facts, unverified points |
+| Exploit scenario / Recommendation | Concrete scenario and remediation |
+| Verification result | `confirmed` / `refuted` / `uncertain`, evidence citations, remaining checks |
+| Merge info | Representative ID, merge reason, preserved child findings |
+| Introducing revision | Commit SHA, `"既存"` (pre-existing), or `"削除"` (deleted) |
 
-- 参照する公開資料の**版**(OWASP Top 10 の年、CWE の版、ASVS
-  の版)を、設定と実行の記録に残す。
-- 公開資料の改訂時は、対応表を見直し、過去リリースの結果と比べて、観点の追加・削除が結果に与える影響を確認する。
-- 観点を追加・変更するときは、変更の理由と参照した資料を、履歴に残す。
+Each batch also outputs **coverage** (`reviewed_files` and `incomplete_files` with reasons).
 
-## 8. 指摘の情報モデル
+## 9. Quality Attributes
 
-| 項目                    | 意味                                                                         |
-| ----------------------- | ---------------------------------------------------------------------------- |
-| ID                      | バッチ単位で安定した識別子                                                   |
-| 場所                    | ファイル、行、**行の原文**(検証と補正に使う)                                 |
-| 種類                    | 分類(インジェクション、認可、秘密の露出、…)。公開の分類体系に合わせる        |
-| 重大度 / 確信度         | 重大度は 3 段階、確信度は 0〜1 の自己申告                                    |
-| 上位層の確認            | 必要か、必要なら何をどこで確認するか                                         |
-| 説明                    | 根本原因、入力の入り口からシンクまでの流れ、確認できたこと、できなかったこと |
-| 悪用の筋書き / 推奨対応 | 具体的に                                                                     |
-| 検証結果                | 確認 / 反証 / 未確定、根拠、残りの確認事項                                   |
-| 統合情報                | 代表の ID、統合の理由                                                        |
-| 導入リビジョン          | その行を導入した版。既存の行は「既存」、削除されたコードの指摘は「削除」     |
+| Attribute | Design Mechanism |
+| --- | --- |
+| Completeness | Mechanical coverage verification; explicit excluded/unverified lists |
+| Reproducibility | Pinned revisions; deterministic preprocessing |
+| False-positive control | Two-stage review (wide recall -> adversarial refutation), human review, folded refuted items |
+| False-negative control | Report uncertain candidates with low confidence in Stage 1 |
+| Traceability | `original_line`, introducing revision, merge provenance |
+| Cost predictability | Pre-execution estimates & approval gate; size-based batching for even load |
+| Portability | Minimal-dependency single binary CLI |
+| Safety | No target code execution in Stages 1–2; zero secrets in output; restricted write paths |
+| Resumability | Per-stage atomic persistence; skip completed work on resume |
+| Data protection | Explicit model/data-egress approval; private `0700` work area; mandatory source cleanup |
+| Auditability | Record revisions, config, and standard versions in run metadata |
 
-- バッチごとに「カバレッジ」(確認したファイル、確認しきれなかったファイルと理由)を持つ。
+## 10. Operations
 
-## 9. 品質特性
+- **Pre-run**: Present target repo, refs, pinned SHAs, file/diff scale, and cost estimate for approval.
+- **During run**: Detect unreadable files, missing coverage, and line mismatches immediately and remediate.
+- **Post-run**: Human review of high-severity findings with recorded decisions; verify 0 secret hits; delete source copies while retaining findings and reports.
+- **Failure handling**: Re-review missing coverage files; retry invalid batch formats; default inconclusive verifications to `uncertain` with explicit remaining checks.
 
-| 特性             | 設計での担保                                                                                                                                               |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 網羅性           | カバレッジの機械検査。対象外・未確認の明示                                                                                                                 |
-| 再現性           | リビジョンの固定、決定的な前処理                                                                                                                           |
-| 偽陽性の抑制     | 二段階(広く拾う → 反証する)、人の確認、反証済みも残す                                                                                                      |
-| 偽陰性の抑制     | 迷えば低い確信度で報告する。第 1 段階では厳しく絞らない                                                                                                    |
-| 追跡可能性       | 行の原文、導入リビジョン、統合の記録                                                                                                                       |
-| 費用の予測可能性 | 規模別の目安を持ち、実行前に承認を取る。サイズ基準の分割で、1 エージェントの負荷をそろえる                                                                 |
-| 可搬性           | 前処理ツールは、依存の少ない単一バイナリ(Linux と Windows)にする                                                                                           |
-| 安全性           | 対象コードを実行しない。秘密を出力に含めない。レビュアーの書き込み先は自分の出力ファイルだけ                                                               |
-| 再開性           | 段階ごとに成果物をファイルに残し、途中で止まっても、終わった段階を飛ばして続けられる                                                                       |
-| データ保護       | ソースを外部のモデルに送る範囲(利用するモデルと接続先、送るファイルの種類)を明確にし、承認を得る。作業用のコピーは保管場所を限定し、不要になったら削除する |
-| 監査可能性       | 何を、どのリビジョンで、どの版の雛形と設定でレビューしたかを、実行の記録として残す                                                                         |
+## 11. Planned Extensions
 
-## 10. 運用
+- Additional language/stack templates and call-index rules
+- Optional Stage 11 isolated dynamic execution (Chapter 6)
+- Majority-vote Stage 2 verification panels for high-impact findings
+- Precondition-based severity derivation
+- Numbered suppression rules for cross-release false-positive analytics
+- Issue-tracker integration and historical release benchmarking
 
-- **実行前**: 対象リポジトリ、基準とリリースの
-  ref、固定するリビジョン、規模(ファイル数、差分行数)から見積った費用を示して承認を取る。
-- **実行中**:
-  準備の失敗(読めないファイル)、カバレッジの欠け、行番号の不一致を、その場で検知して直す。
-- **実行後**:
-  高重大度の指摘を人が確認し、その記録を残す。秘密の混入を検索して、件数が 0
-  であることを確認する。
-- **任意の入力**(既定では使わない):
-  リポジトリ固有の追加観点、脅威モデル、対象外の指定。使うと偏りが出るので、効果を測定してから常用する。
-- **失敗時の扱い**:
-  カバレッジに欠けがあれば、そのファイルだけを再レビューする。レビュアーの出力が形式を満たさなければ、そのバッチをやり直す。検証役が判定できなければ「未確定」として残し、残りの確認事項を明記する。いずれも、レポートの「未確認」の欄に出す。
-- **並列度と費用**: 並列に動かすレビュアーと検証役の数は、利用できる API
-  の上限から決める。実行前の見積りは、バッチ数 × レビュアー + 検証対象数 ×
-  検証役で出し、実行後に実績を記録して、目安を更新する。
-- **作業領域の扱い**:
-  作業領域には、リリース版の全文、差分、文脈ツリー、指摘、記録が置かれる。利用者以外が読めない場所に置き、レポートを確定したら、ソースのコピーを削除する(指摘とレポートは残す)。バージョン管理の対象にしない。
-- **対象を絞る指定**:
-  対象ファイルの種類(拡張子の規則)、文脈として出すディレクトリ、除外するファイルを、リポジトリごとの設定で与える。除外したファイルは、一覧に残し、レポートに「対象外」と表示する。
+## 12. Open Items
 
-## 11. 拡張
+- Per-stack review criteria & CWE mappings beyond the initial Rust pilot
+- Target-specific stubs/fixtures (DB, external services) for Stage 11 execution verification
+- Ongoing calibration of cost estimation formulas from run history
 
-| 方向                 | 概要                                                                                                                                                                       | 前提                                                                     |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 言語・スタックの追加 | 雛形、呼び出しインデックスの規則、文字コードの設定を足す                                                                                                                   | 準備と分割は、言語に依存しない設計                                       |
-| 実行による検証(任意) | 第 6 章のとおり。高重大度の指摘を、隔離環境で動かして確かめる                                                                                                              | 隔離の方式、ビルド環境、テストデータの用意が必要。静的な結果の後段に置く |
-| 検証の強化           | 重要な指摘は複数の検証役の多数決にする。票が割れたときの方針(捨てる / 残して手動確認)を利用者が選ぶ。「呼び出し元を 1 つ以上読んで根拠を引用する」を必須にする             | 費用が、候補数 × 票数で増える。初回に見積りを示す                        |
-| 重大度の導出         | 自己申告ではなく、前提条件(認証、条件の数、到達できる範囲)を列挙して、その数から重大度を導く。レビュアーの申告との乖離も、水増しの指標にする                               | 規則を、具体例で固定する                                                 |
-| 重複排除の強化       | 近い行・同じ種類の統合と、意味による統合を、検証の前に行う。行のない指摘は、行のある指摘を吸収しない。場所が特定できない指摘は、確かな判定を出さず、手動確認として別に残す | 検証の費用を減らせる                                                     |
-| 除外規則の番号化     | 報告しない規則に番号を付け、検証役が「規則 N に当たる」と引用する。反証の理由を決まった語彙で記録して、集計できるようにする                                                | 偽陽性の傾向を、リリースをまたいで分析できる                             |
-| 増分出力と再開       | レポートなどの出力を、節ごとに順に作る(止まっても、その節だけが失われる)。再開の根拠は進行状況のファイルだけにし、古い成果物を信じない                                     | 書き込みは原子的に行う                                                   |
-| 結果の取り込み       | 課題管理への起票、過去リリースとの比較                                                                                                                                     | 指摘の ID の安定性と、統合情報の保存                                     |
-| 効果の測定           | 任意の入力の有無、雛形の改訂の効果を、過去リリースで比べる                                                                                                                 | 過去の確認済み指摘を、正解として整理しておく                             |
+## 13. Glossary
 
-## 12. 未決事項
-
-- 対象スタックごとの観点の一覧と、各観点への CWE の割り当て(第 7
-  章の方針に沿って整備する)。
-- 実行による検証(第 6
-  章)を足す場合の、隔離方式の選定、対象システム(DB、外部連携)のスタブの作り方、利用するモデルの制約の解消。
-- 費用の目安の更新方法(実績の蓄積)。
-
-## 13. 用語
-
-| 用語                  | 意味                                                             |
-| --------------------- | ---------------------------------------------------------------- |
-| バッチ                | 差分のサイズでまとめた、レビュアー 1 人分の作業単位              |
-| 呼び出しインデックス  | 変更ファイルごとの、参照先とその定義場所の索引                   |
-| カバレッジ            | レビュアーが確認したファイルと、確認しきれなかったファイルの記録 |
-| 第 1 段階 / 第 2 段階 | 広く拾うレビューと、反証を試みる検証                             |
-| 導入リビジョン        | 指摘された行を最初に追加した版                                   |
+| Term | Definition |
+| --- | --- |
+| Batch | Size-bounded review unit assigned to one Stage 1 reviewer |
+| Call index | Index mapping changed files to referenced symbols and their definition locations |
+| Coverage | Record of files fully reviewed vs. incomplete (with reasons) per batch |
+| Stage 1 / Stage 2 | Wide-recall static discovery vs. independent adversarial verification |
+| Introducing revision | Commit that originally introduced the flagged line |
